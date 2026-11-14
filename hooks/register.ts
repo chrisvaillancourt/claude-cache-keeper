@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, ModelUsage, PluginOptions, Register, SessionUsage, Timer } from 'claude-code'
+import type { CommandSpec, EngineInterface, ModelUsage, PluginOptions, Register, SessionUsage, Timer } from 'claude-code'
 
 import {
   MODE_KEY_PREFIX,
@@ -453,6 +453,36 @@ async function statusText($: EngineInterface) {
   return parts.join(' · ')
 }
 
+/**
+ * Registration never throws out of session.start: the engine refuses a name
+ * it reserves as a built-in, and refuses every register when no session is
+ * bound, and an uncaught throw there skips the rest of the hook. Headless
+ * sessions (`claude -p`, the SDK) have no prompt to type a command at, so the
+ * command is skipped there. Each failure is one debug-log line (the engine
+ * prefixes the plugin name).
+ */
+async function registerCommand($: EngineInterface, isInteractive: boolean, spec: CommandSpec): Promise<boolean> {
+  if (!isInteractive) {
+    startupLog($, `/${spec.name} not registered: headless session`)
+    return false
+  }
+  try {
+    await $.command.register(spec)
+    return true
+  } catch (err) {
+    startupLog($, `/${spec.name} not registered: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
+}
+
+function startupLog($: EngineInterface, text: string) {
+  try {
+    $.ui.log(text)
+  } catch {
+    // reporting is best effort
+  }
+}
+
 export const register: Register = (on, options) => {
   config = configFrom(options)
   isActive = false
@@ -463,7 +493,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     isActive = e.isInteractive
     if (!isActive) return result
-    await $.command.register({
+    await registerCommand($, e.isInteractive, {
       name: 'keepwarm',
       description: 'Prompt-cache keep-alive: status, on, off, auto, now, for <n>h, until HH:MM',
       argumentHint: '[status|on|off|auto|now|for 3h|until 18:00]',

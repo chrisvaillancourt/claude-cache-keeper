@@ -64,9 +64,9 @@ The mod checks both before it decides whether to ping, at the start of each main
 
 What differs when the plugin is seated:
 
-- **No 5-minute TTL stop.** Claude Code reports the cache TTL only through `classic.PostModelSwitch`, and no event that reaches the mod carries it. If your sessions run on a 5-minute cache, turn keep-warm off (`/keepwarm off`, or the `enabled` option). Otherwise the first ping, sent after the cache has lapsed, misses: it costs about one re-cache and benches pings for that Claude Code version.
+- **No 5-minute TTL stop.** Claude Code states the cache TTL only in `classic.PostModelSwitch`. A response's usage, which does reach the mod, splits its cache writes by lifetime (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`), but the mod doesn't read those yet. If your sessions run on a 5-minute cache, turn keep-warm off (`/keepwarm off`, or the `enabled` option). Otherwise the first ping, sent after the cache has lapsed, misses: it costs about one re-cache and benches pings for that Claude Code version.
 - **The status line catches up late.** After a `/compact` or `/model` while you're idle, it keeps showing the old schedule until the ping is due. Then the mod sees the change, sends nothing, and clears the status.
-- **A local copy reports each skip.** A mod loaded from a folder (`--plugin-dir`) shows a line when an event goes past it: `its session.compact hook was skipped. "cc-plugin-sec-default" runs first and sent the event on past it.`
+- **A local copy reports each skip, to you and to the model.** A mod loaded from a folder (`--plugin-dir`, or a marketplace that reads a local clone) gets a line in the transcript, which Claude Code also sends the model as a `<task-notification>`, when an event goes past it: `its session.compact hook was skipped. "cc-plugin-sec-default" runs first and sent the event on past it.`
 
 To check whether it's seated, start Claude Code with `--debug-file <file>` and look for:
 

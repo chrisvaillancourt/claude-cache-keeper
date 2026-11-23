@@ -13,7 +13,7 @@ On Opus 5.5, one cache read costs about 1/35–1/40 as much as re-caching the sa
 - Retries a ping that fails with an API error once, 2 minutes later (sooner if the cache would lapse first). A second error in a row stops pinging until the next turn. An error is not a miss and benches nothing. A request or turn that an API error ended doesn't count as a refresh, so the next ping stays timed from the last request that reached the cache.
 - Stops when:
   - the cache has already expired (e.g. the machine slept);
-  - Claude Code reports a 5-minute cache TTL (it says so on a model switch or resume). Pinging every few minutes costs more than a re-cache within the hour. On Team, Enterprise and managed setups the report never reaches the mod (see [below](#team-enterprise-and-managed-environments));
+  - the cache TTL is 5 minutes. Pinging every few minutes costs more than a re-cache within the hour. The mod learns the TTL from each main-loop response's cache writes (any 5-minute write means 5 minutes), and from Claude Code's report on a model switch or resume where that report reaches it (not on Team, Enterprise and managed setups; see [below](#team-enterprise-and-managed-environments));
   - you've been idle longer than `maxIdleHours` (8), counted from the last main-loop request (a question left open counts from the request that asked it). The window restarts on any main-loop turn, including ones you didn't type: a background agent's result arriving, a `/loop` wakeup. That's intended, because those turns use the main cache too. `/keepwarm for|until` extends the window to at least that time, and never shortens it;
   - the context is under `minContextTokens` (60k);
   - a ping misses the cache. A miss also benches automatic pings in every session until Claude Code's version changes, because forks can miss the conversation cache (anthropics/claude-code#100083) and a missed ping costs about a full re-cache. A `/keepwarm now` hit lifts the bench.
@@ -55,6 +55,8 @@ Two of cache-keeper's hooks are skipped:
 
 Everything else (the timer, pings, the refresh check, the idle limit, the bench, `/keepwarm` and the setting kept across a restart) runs on events that aren't skipped, and works as described above.
 
+The cache TTL is still learned: each main-loop response's usage splits its cache writes by lifetime (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`; present by Claude Code 2.1.330, absent on 2.1.317), and that reaches the mod on every account. A response that only read the cache says nothing, so the mod keeps the last TTL a write showed.
+
 Compactions and model switches are still caught, by a fallback that reads what each leaves behind:
 
 - A compaction clears the live context's token count (`$.session.usage().context.tokens`) until the next response.
@@ -64,7 +66,7 @@ The mod checks both before it decides whether to ping, at the start of each main
 
 What differs when the plugin is seated:
 
-- **No 5-minute TTL stop.** Claude Code states the cache TTL only in `classic.PostModelSwitch`. A response's usage, which does reach the mod, splits its cache writes by lifetime (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`), but the mod doesn't read those yet. If your sessions run on a 5-minute cache, turn keep-warm off (`/keepwarm off`, or the `enabled` option). Otherwise the first ping, sent after the cache has lapsed, misses: it costs about one re-cache and benches pings for that Claude Code version.
+- **The 5-minute TTL stop waits for a write.** Until a main-loop response has written to the cache in this process, the mod doesn't know the TTL and treats it as an hour. That happens when the first request in a new process only reads a cache that's still warm. On a 5-minute cache, that first ping is sent after the cache has lapsed and misses: it costs about one re-cache and benches pings for that Claude Code version.
 - **The status line catches up late.** After a `/compact` or `/model` while you're idle, it keeps showing the old schedule until the ping is due. Then the mod sees the change, sends nothing, and clears the status.
 - **A local copy reports each skip, to you and to the model.** A mod loaded from a folder (`--plugin-dir`, or a marketplace that reads a local clone) gets a line in the transcript, which Claude Code also sends the model as a `<task-notification>`, when an event goes past it: `its session.compact hook was skipped. "cc-plugin-sec-default" runs first and sent the event on past it.`
 
@@ -89,7 +91,7 @@ claude plugin install cache-keeper@cache-keeper --scope user
 
 Or from inside Claude Code: `/plugin install cache-keeper --marketplace chrisvaillancourt/claude-cache-keeper`.
 
-On a Team or Enterprise account, or a machine with managed settings, one promise doesn't hold: the mod can't see a 5-minute cache TTL, so it won't stop for one. See [Team, Enterprise and managed environments](#team-enterprise-and-managed-environments).
+On a Team or Enterprise account, or a machine with managed settings, the mod learns a 5-minute cache TTL only from a response's cache writes, so it can't stop for one before the first write. See [Team, Enterprise and managed environments](#team-enterprise-and-managed-environments).
 
 To work on it locally, add your clone as the marketplace instead (`claude plugin marketplace add <path to clone>`). The plugin is read from that folder; after editing, run `/reload-plugins`.
 

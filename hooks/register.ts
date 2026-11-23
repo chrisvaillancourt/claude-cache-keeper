@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandSpec, EngineInterface, ModelUsage, PluginOptions, Register, SessionUsage, Timer } from 'claude-code'
+import type { CommandSpec, EngineInterface, ModelUsage, PluginOptions, Register, SessionUsage, Timer, TurnUsage } from 'claude-code'
 
 import {
   MODE_KEY_PREFIX,
@@ -12,6 +12,7 @@ import {
   parseKeepwarmArgs,
   restoredSetting,
   retryAt,
+  ttlFromUsage,
 } from './policy'
 import type { Config, PingRecord, Session } from '../types'
 
@@ -361,15 +362,18 @@ async function beginRequest($: EngineInterface, turnId: string): Promise<boolean
 /**
  * At the end of a main-turn request: `usage` null or undefined when no response came. A request
  * that answered refreshed the cache, so the clock restarts from it and the
- * timer re-arms for the wait before the next one; a probe is judged.
+ * timer re-arms for the wait before the next one; a probe is judged. Its
+ * cache writes also show the TTL, which `classic.PostModelSwitch` states only
+ * where it isn't skipped.
  */
-async function endRequest($: EngineInterface, turnId: string, usage: ModelUsage | null | undefined) {
+async function endRequest($: EngineInterface, turnId: string, usage: TurnUsage | null | undefined) {
   try {
     const s = await read($, sessionAtom)
     // A hot reload or the turn's end in between: nothing of this request to record.
     if (s.turnId !== turnId) return
     const now = await $.clock.now()
     const isDone = usage !== undefined && usage !== null
+    const cacheTtl = isDone ? ttlFromUsage(usage) : null
     await update($, sessionAtom, cur => ({
       ...cur,
       isRequestRunning: false,
@@ -377,6 +381,7 @@ async function endRequest($: EngineInterface, turnId: string, usage: ModelUsage 
       ...(isDone
         ? { isCompacted: false, lastRequestAt: now, lastTurnAt: now, pings: 0, pingErrors: 0 }
         : {}),
+      ...(cacheTtl !== null ? { cacheTtl } : {}),
     }))
     if (isDone && s.probe !== null) await verifyRefresh($, s.probe, usage)
     await schedule($, isDone)
@@ -528,7 +533,7 @@ export const register: Register = (on, options) => {
     // the ping refreshes the cache itself and the turn's next request catches up.
     const isMain = e.agentId === undefined && !isPinging && (await beginRequest($, e.turnId))
     if (!isMain) return yield* next(e)
-    let usage: ModelUsage | null | undefined
+    let usage: TurnUsage | null | undefined
     try {
       const result = yield* next(e)
       usage = result.usage

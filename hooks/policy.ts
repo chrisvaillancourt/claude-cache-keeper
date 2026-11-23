@@ -1,4 +1,4 @@
-import type { ModelUsage } from 'claude-code'
+import type { ModelUsage, TurnUsage } from 'claude-code'
 
 import type { Config, Mode, ModeRecord, Session } from '../types'
 
@@ -65,6 +65,21 @@ export const retryAt = (s: Session, now: number, config: Config): number | null 
   const expiresAt = s.lastRequestAt + config.ttlMs
   const at = Math.min(now + RETRY_MS, now + (expiresAt - now) / 2)
   return expiresAt - at >= RETRY_MARGIN_MS ? at : null
+}
+
+/**
+ * The cache TTL a main-loop response's writes show: `5m` when any of the
+ * write was for five minutes (the shorter, as the engine reports a mixed
+ * write), `1h` when all of it was for an hour, null when it wrote nothing or
+ * named no lifetime (a response that only read the cache). Where
+ * `classic.PostModelSwitch` is skipped, this is the only source of the TTL.
+ */
+export const ttlFromUsage = (u: ModelUsage & Partial<Pick<TurnUsage, 'ephemeral_5m_input_tokens' | 'ephemeral_1h_input_tokens'>>): '5m' | '1h' | null => {
+  const fiveMin = u.ephemeral_5m_input_tokens ?? 0
+  const oneHour = u.ephemeral_1h_input_tokens ?? 0
+  if (fiveMin > 0) return '5m'
+  if (oneHour > 0) return '1h'
+  return null
 }
 
 /** A fork the cache served at least 80% of is a hit; otherwise it paid for the prefix. */

@@ -597,6 +597,46 @@ describe('cache-keeper', () => {
     expect(w.logLines().at(-1)).toEqual(expect.objectContaining({ kind: 'stop', reason: 'short-ttl' }))
   })
 
+  // Where the built-in cc-plugin-sec-default is seated, classic.PostModelSwitch never arrives,
+  // so the TTL is read from each main-loop response's cache writes too (2.1.330: TurnUsage).
+  const WROTE_5M = { ...MISS, ephemeral_5m_input_tokens: 200_000, ephemeral_1h_input_tokens: 0 }
+  const WROTE_1H = { ...MISS, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 200_000 }
+
+  test('a response that wrote five-minute cache stops pings, with no model switch event', async ($, on) => {
+    const w = world(on)
+    await startAndTurn($)
+    await $.turn.start({ text: 'more', turnId: 't2' })
+    await step($, w, 't2', 0, WROTE_5M)
+    await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks.length).toBe(0)
+    expect(w.logLines().at(-1)).toEqual(expect.objectContaining({ kind: 'stop', reason: 'short-ttl' }))
+  })
+
+  test('a response that only read the cache keeps the TTL the last write showed', async ($, on) => {
+    const w = world(on)
+    await startAndTurn($)
+    await $.turn.start({ text: 'more', turnId: 't2' })
+    await step($, w, 't2', 0, WROTE_5M)
+    await step($, w, 't2', 1, HIT)
+    await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks.length).toBe(0)
+  })
+
+  test('a later one-hour write lets pings resume', async ($, on) => {
+    const w = world(on)
+    await startAndTurn($)
+    await $.turn.start({ text: 'more', turnId: 't2' })
+    await step($, w, 't2', 0, WROTE_5M)
+    await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await $.turn.start({ text: 'again', turnId: 't3' })
+    await step($, w, 't3', 0, WROTE_1H)
+    await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't3', reason: 'answer' })
+    await w.clock.advance(56 * MIN)
+    expect(w.forks.length).toBe(1)
+  })
+
   test('/compact while idle stops pings until the next turn', async ($, on) => {
     const w = world(on)
     await startAndTurn($)

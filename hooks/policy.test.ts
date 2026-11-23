@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { classifyPing, decide, parseKeepwarmArgs, retryAt } from './policy'
+import { classifyPing, decide, parseKeepwarmArgs, retryAt, ttlFromUsage } from './policy'
 import type { Config, Session } from '../types'
 
 const MIN = 60_000
@@ -141,6 +141,25 @@ describe('classifyPing', () => {
     expect(
       classifyPing({ input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 200_000, output_tokens: 5 }),
     ).toBe('miss')
+  })
+})
+
+describe('ttlFromUsage', () => {
+  const base = { input_tokens: 3, output_tokens: 5, cache_read_input_tokens: 14_000, cache_creation_input_tokens: 4_000 }
+
+  test('a response that wrote only one-hour cache means a one-hour TTL', () => {
+    expect(ttlFromUsage({ ...base, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 4_000 })).toBe('1h')
+  })
+
+  test('any five-minute write means a five-minute TTL, the shorter as the engine reports it', () => {
+    expect(ttlFromUsage({ ...base, ephemeral_5m_input_tokens: 4_000, ephemeral_1h_input_tokens: 0 })).toBe('5m')
+    expect(ttlFromUsage({ ...base, ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 3_900 })).toBe('5m')
+  })
+
+  test('a response that wrote nothing, or named no lifetime, says nothing about the TTL', () => {
+    expect(ttlFromUsage({ ...base, cache_creation_input_tokens: 0 })).toBeNull()
+    expect(ttlFromUsage({ ...base, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 })).toBeNull()
+    expect(ttlFromUsage(base)).toBeNull()
   })
 })
 
